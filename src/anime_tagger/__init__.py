@@ -18,12 +18,14 @@ from .types import (
     DetectionBox,
     ModelSpec,
     RawPrediction,
+    Style,
     UnifiedVocabulary,
 )
 
 __all__ = [
     "AnimeTagger", "AnimeTaggerEngine", "TaggingPipeline", "TagResult", "AuxiliarySignals",
-    "CanonicalImage", "DetectionBox", "ModelSpec", "RawPrediction", "UnifiedVocabulary",
+    "CanonicalImage", "DetectionBox", "ModelSpec", "RawPrediction", "Style",
+    "UnifiedVocabulary",
     "TAGGER_IDS", "V2_SOTA_MODEL_IDS", "PRESETS", "PresetSpec", "HierarchicalTagFusion",
     "VisualGatedGraphRefiner", "OrdinalCalibrator", "DynamicImageThreshold", "compute_pareto_frontier",
     "CrossModelConsensusNet", "debias_asl_logits", "load_canonical_image",

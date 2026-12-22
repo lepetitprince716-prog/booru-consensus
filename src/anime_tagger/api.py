@@ -35,8 +35,10 @@ from .residual import PCAWhitening, ResidualCorrector
 from .runtime import (DEFAULT_ROOTS, SURGERY_DIR, TAGGER_IDS, CacheRoots, discover_models,
                       get_model_spec)
 from .spatial import SpatialRouter
+from .style import StyleReader
 from .thresholds import PROFILES, Thresholds
-from .types import AuxiliarySignals, CanonicalImage, DetectionBox, ModelSpec, TagResult as _TagResult
+from .types import AuxiliarySignals, CanonicalImage, DetectionBox, ModelSpec, Style
+from .types import TagResult as _TagResult
 from .views import Detection, default_view_budget, plan_views
 from .vocab import build_unified_vocabulary
 
@@ -44,7 +46,7 @@ CAPTION_PROFILES = ("danbooru_closed", "minimal_pruned", "anima_s4")
 FIXED_STAGES = ("B3", "B3+", "B3++", "B4-chirality", "B4", "B4+")
 DETECTOR_IDS = ("yolo26m_body", "person", "head", "face", "eye", "hand", "nudenet", "text")
 AUXILIARY = {"teen": AnimeTeen, "completeness": AnimeCompleteness,
-             "aesthetic": DBAesthetic, "ccip": CCIP}
+             "aesthetic": DBAesthetic, "ccip": CCIP, "style": StyleReader}
 
 
 def _detector(name, roots, provider, threads):
@@ -814,7 +816,8 @@ class TagResult(_TagResult):
             completeness=aux.get("completeness", {}).get("scores", {}),
             aesthetic_score=aesthetic.get("score"), aesthetic_percentile=aesthetic.get("percentile"),
             aesthetic_probs=aesthetic.get("probs", {}),
-            ccip=np.asarray(aux["ccip"], np.float32) if "ccip" in aux else None)
+            ccip=np.asarray(aux["ccip"], np.float32) if "ccip" in aux else None,
+            style=Style(**aux["style"]) if "style" in aux else None)
         return cls(
             general=tags.get("general", {}), character=tags.get("character", {}),
             copyright=tags.get("copyright", {}), meta=tags.get("meta", {}),

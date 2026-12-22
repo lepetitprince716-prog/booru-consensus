@@ -93,6 +93,20 @@ class DetectionBox:
     truncated: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class Style:
+    """artist is None when no listed artist is a credible match; closest is always filled.
+
+    confidence is the estimated chance that the first of closest is right. The cosine of two
+    embeddings compares two images directly, including by artists the model has never seen.
+    """
+
+    artist: str | None
+    confidence: float
+    closest: dict[str, float]
+    embedding: list[float]
+
+
 @dataclass(slots=True)
 class AuxiliarySignals:
     aesthetic_score: float | None = None
@@ -103,6 +117,7 @@ class AuxiliarySignals:
     ccip: FloatArray | None = None
     detections: list[DetectionBox] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
+    style: Style | None = None
 
 
 @dataclass(slots=True)

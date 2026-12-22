@@ -129,6 +129,49 @@ print("General:", list(result.general.keys())[:15])
 
 For batch inference, pass a list of image paths or PIL Images to `tagger.tag_batch(images)`.
 
+### 5. Drawing Style (optional)
+
+`--auxiliary style` reports which artist's style each image resembles. It runs alone or next to any bundle, and leaves tags and captions unchanged.
+
+```bash
+hf download Mooshie/kaloscope-web kaloscope3_v1_artist_web.onnx labels_v3.json LICENSE.md
+
+# Style only
+python -m anime_tagger tag --models "" --auxiliary style --compact image.png
+
+# Tags and style together
+python -m anime_tagger tag --bundle ./bundles/v2_balanced6 --auxiliary style --compact image.png
+```
+
+| Field | Meaning |
+|---|---|
+| `artist` | The matching artist out of 44,129, or `null` when none is a credible match |
+| `confidence` | Estimated chance that the first name in `closest` is right |
+| `closest` | The five nearest artists, always listed |
+| `embedding` | 256 numbers for comparing the style of two images, including artists outside the list |
+
+```python
+import numpy as np
+from anime_tagger import AnimeTagger
+
+tagger = AnimeTagger(models=(), auxiliary=("style",))
+a, b = (r.auxiliary.style for r in tagger.tag_batch(["first.png", "second.png"]))
+print(a.artist, b.artist)
+print("Likely the same artist:", np.dot(a.embedding, b.embedding) >= 0.5)
+```
+
+Measured on 2,140 SFW illustrations, 596 of them by artists outside the list:
+
+| Question | Result |
+|---|---:|
+| When an artist is named, how often is the name right? | 95% |
+| How often is a listed artist named correctly? | 74% |
+| How often does an unlisted artist get someone else's name? | 7% |
+| Same artist, different characters: how many pairs reach 0.5? | 67% |
+| Different artists, same character: how many pairs reach 0.5? | 0.8% |
+
+A pair below 0.5 is undecided rather than proven different. Some of the listed artists' images may have been in the upstream model's training data. Use original files, because JPEG recompression shifts the embedding.
+
 ## Upstream Models and Licenses
 
 This repository distributes code and calibration parameters only. Upstream ONNX model weights are fetched directly from their original Hugging Face repositories and remain governed by their respective licenses:
@@ -151,12 +194,15 @@ This repository distributes code and calibration parameters only. Upstream ONNX 
 | `camie_v2` (optional) | `Camais03/camie-tagger-v2` | GPL-3.0 | custom |
 | `cl_tagger_v2` (optional) | `cella110n/cl_tagger_v2` | CL Tagger v2 License v1.0 | custom |
 | `yolo26m_body` (optional ROI) | `krau/anime-body-part-yolo26m` | AGPL-3.0 | optional detector |
+| `style` (optional) | `Mooshie/kaloscope-web` (upstream: `heathcliff01/Kaloscope3.0-preview`) | Meta DINOv3 License | optional style reader |
 
 Users deploying bundles commercially should verify the license terms of each upstream backbone they choose to enable (for example, `animetimm/*` carries GPL-3.0 and `danbooru-tag-query` carries the Meta DINOv3 License).
 
 ## Scope and Limitations
 
 `booru-consensus` is built for high-accuracy offline and batch tagging (dataset curation, LoRA caption cleaning, and tag search indexing), not as a single-model real-time drop-in. Running `v2_balanced6` or `v2_full13` requires downloading 6 to 13 upstream ONNX checkpoints and benefits strongly from a CUDA GPU; on CPU-only machines, `pixai_v10_fp16` (1008px input) runs at roughly 25 seconds per image, so `v2_fast4` is recommended when no GPU is available.
+
+The style reader reports resemblance. It is not evidence of who drew an image.
 
 ## License
 

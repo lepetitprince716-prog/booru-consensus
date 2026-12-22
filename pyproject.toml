@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "anime-tagger"
-version = "0.2.0"
+version = "0.3.0"
 description = "Calibrated multi-model ONNX anime tagging engine with pre-sigmoid logit fusion, cross-model consensus refinement, and Danbooru 2026 ontology decoding."
 readme = "README.md"
 license = { text = "Apache-2.0" }
