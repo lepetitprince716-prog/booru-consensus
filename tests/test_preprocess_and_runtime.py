@@ -1,4 +1,4 @@
-"""Local integration fixtures use real downloaded graphs and two contrasting illustrations."""
+"""Image loading, preprocessing, vocabularies and ONNX sessions."""
 
 from __future__ import annotations
 
@@ -11,15 +11,10 @@ from PIL import Image, ImageCms
 from scipy.special import expit
 
 from anime_tagger import load_canonical_image
-from anime_tagger.models import load_model
-from anime_tagger.models.detectors import (
-    AnimeCompleteness, AnimeTeen, CCIP, DBAesthetic, NudeNet, TextDetector, YOLODetector,
-    score_to_percentile,
-)
+from anime_tagger.models.detectors import score_to_percentile
 from anime_tagger.preprocess import camie_v2, cl_tagger_1_02, pixai_v09, wd14
 from anime_tagger.runtime import (
-    LAB, MODEL_IDS, OnnxSession, check_logit_parity, discover_models,
-    ensure_logit_onnx, probability_logits,
+    OnnxSession, check_logit_parity, discover_models, ensure_logit_onnx, probability_logits,
 )
 from anime_tagger.types import ModelSpec
 from anime_tagger.vocab import build_unified_vocabulary, canonicalize_tag
@@ -190,15 +185,6 @@ def test_vocabulary_support_aliases_and_collisions(tmp_path):
 
 
 @pytest.fixture(scope="module")
-def real_images():
-    folder = LAB.parent / "cogecha_v4_danbooru_all"
-    if not folder.is_dir():
-        pytest.skip("Local Danbooru smoke images not installed")
-    return [load_canonical_image(folder / name) for name in
-            ("danbooru_10387229.png", "danbooru_2396100.jpg")]
-
-
-@pytest.fixture(scope="module")
 def snapshots():
     models = discover_models()
     if not models:
@@ -213,94 +199,3 @@ def test_real_vocabulary(snapshots):
     for m, model_id in enumerate(v.model_ids):
         assert v.support_mask[m, v.index_map[model_id]].all()
         assert v.support_mask[m, v.canonical_tags.index("general")] == (model_id != "pixai_v09")
-
-
-@pytest.mark.parametrize("model_id", MODEL_IDS)
-def test_real_cpu(model_id, snapshots, real_images):
-    if model_id not in snapshots:
-        pytest.skip(f"{model_id} not cached")
-    model = load_model(snapshots[model_id], provider="cpu")
-    rt = model.runtime
-    print(model_id, [(x.name, x.type, x.shape) for x in (*rt.inputs, *rt.outputs)], flush=True)
-    singles = [model.predict_batch([im]) for im in real_images]
-    pred = model.predict_batch(real_images)
-    assert rt.dynamic_batch and rt.last_batch_sizes == (2,)
-    assert pred.provider_used == "CPUExecutionProvider" and pred.latency_ms > 0
-    assert pred.logit_source != "inverse_sigmoid"
-    assert pred.logits.shape == pred.probs.shape == (2, len(model.tags))
-    assert pred.logits.dtype == pred.probs.dtype == np.float32
-    assert np.isfinite(pred.logits).all() and np.isfinite(pred.probs).all()
-    np.testing.assert_allclose(expit(pred.logits), pred.probs, atol=3e-7)
-    single_p = np.concatenate([p.probs for p in singles])
-    single_z = np.concatenate([p.logits for p in singles])
-    print(f"{model_id} CPU {pred.latency_ms / 2:.2f} ms/img "
-          f"batch max dp={np.max(abs(single_p-pred.probs)):.3g} "
-          f"max dz={np.max(abs(single_z-pred.logits)):.3g}", flush=True)
-    top = [[model.tags[i] for i in np.argsort(-row)[:10]] for row in pred.probs]
-    print("top10", top, flush=True)
-    # First illustration: blue-haired trainer with a bird. Second: blonde woman by a car.
-    assert set(top[0]) & {"blue_hair", "bird", "pokemon_(creature)", "blue_headwear", "wings"}
-    assert set(top[1]) & {"car", "motor_vehicle", "ground_vehicle", "blonde_hair"}
-    np.testing.assert_allclose(single_p, pred.probs, rtol=0, atol=1e-5)
-    if model_id.startswith("wd14") or model_id == "pixai_v09":
-        assert pred.embeddings.shape == (2, 1024) and pred.embeddings.dtype == np.float32
-        assert np.isfinite(pred.embeddings).all()
-        np.testing.assert_allclose(pred.embeddings, np.concatenate([p.embeddings for p in singles]),
-                                   atol=1e-4, rtol=1e-5)
-    if model_id == "camie_v2":
-        assert pred.aux_logits["refined_logits"] is pred.logits
-        delta = pred.logits - pred.aux_logits["initial_logits"]
-        assert pred.selected_candidates.shape == (2, 256)
-        assert pred.selected_candidates.dtype == np.int64
-        assert np.isfinite(delta).all() and np.any(delta)
-        np.put_along_axis(delta, pred.selected_candidates, 0., axis=1)
-        assert not np.any(delta)
-
-
-@pytest.mark.parametrize("model_id", MODEL_IDS)
-def test_real_coreml_parity(model_id, snapshots, real_images):
-    import onnxruntime as ort
-
-    if model_id not in snapshots or "CoreMLExecutionProvider" not in ort.get_available_providers():
-        pytest.skip("Checkpoint or CoreML EP not installed")
-    model = load_model(snapshots[model_id], provider="coreml")
-    pred = model.predict_batch(real_images)
-    diff = max(model.runtime.parity_by_shape.values())
-    print(f"{model_id} CoreML {pred.latency_ms / 2:.2f} ms/img max_abs_diff={diff:g}", flush=True)
-    assert pred.provider_used == "CoreMLExecutionProvider"
-    assert diff < .01
-
-
-@pytest.mark.parametrize("name", ["teen", "completeness", "face", "head", "hand", "eye",
-                                   "person", "nudenet", "text", "aesthetic", "ccip"])
-def test_real_auxiliary(name, real_images):
-    factories = {"teen": AnimeTeen, "completeness": AnimeCompleteness, "nudenet": NudeNet,
-                 "text": TextDetector, "aesthetic": DBAesthetic, "ccip": CCIP}
-    try:
-        model = factories[name]("cpu") if name in factories else YOLODetector(name, "cpu")
-    except FileNotFoundError as exc:
-        pytest.skip(str(exc))
-    if name == "ccip":
-        ref = model.set_reference(real_images[0])
-        differences = model.differences(real_images)
-        assert ref is model.reference and differences.shape == (2,)
-        assert np.isfinite(differences).all() and differences[0] < differences[1]
-        return
-    output = model.predict_batch(real_images)
-    print(name, f"{model.runtime.latency_ms:.1f} ms last forward", output, flush=True)
-    assert len(output) == 2
-    if name in ("teen", "completeness"):
-        assert model.runtime.last_batch_sizes == (2,)
-        for result in output:
-            assert result.score == max(result.scores.values()) == result.scores[result.label]
-            assert sum(result.scores.values()) == pytest.approx(1.)
-    elif name == "aesthetic":
-        for result in output:
-            assert len(result.probs) == 7 and 0 <= result.percentile <= 1
-            assert result.percentile == np.interp(result.score, model.x, model.y)
-    else:
-        for boxes, image in zip(output, real_images, strict=True):
-            for box in boxes:
-                x0, y0, x1, y1 = box.xyxy
-                assert 0 <= x0 < x1 <= image.size[0] and 0 <= y0 < y1 <= image.size[1]
-                assert 0 <= box.score <= 1

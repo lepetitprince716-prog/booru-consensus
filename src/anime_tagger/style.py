@@ -20,7 +20,6 @@ SIZE = 512
 _MEAN = np.array((.485, .456, .406), np.float32)
 _STD = np.array((.229, .224, .225), np.float32)
 
-# Printed by research/fit_style_gate.py.
 GATE_WEIGHTS = np.array((.20793338, .86621105, .49212734, -.91452274))
 GATE_BIAS = 4.91327375
 GATE_CUT = .53272519

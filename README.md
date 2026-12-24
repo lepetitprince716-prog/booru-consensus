@@ -2,33 +2,32 @@
 
 ![booru-consensus: Calibrated multi-model ONNX anime tagging engine](https://huggingface.co/kefallrain/booru-consensus-bundles/resolve/main/card/jacket.wide.jpg)
 
-Calibrated multi-model ONNX anime tagging engine with pre-sigmoid logit fusion, cross-model consensus refinement, and Danbooru 2026 ontology decoding.
+Tags anime images with 4 to 13 public ONNX taggers at once and merges the results into one list of Danbooru tags, characters and a rating.
 
-Instead of relying on a single tagger's raw sigmoid outputs, `booru-consensus` extracts pre-sigmoid logits from 4 to 13 heterogeneous anime vision models, aligns their vocabularies into a unified Danbooru tag space (up to 114,447 tags), fuses per-tag confidence with a lightweight learned consensus head, and enforces Danbooru implication and mutual-exclusion rules during decoding.
+The taggers use different tag lists. This tool lines them up (up to 114,447 tags), combines the scores, and removes contradictions using Danbooru's own tag rules.
 
 ## Benchmark Results
 
-Evaluated once on a locked test set of **3,225 SFW anime illustrations** spanning **1,094 unseen artist clusters** (zero artist overlap between calibration and test sets; paired bootstrap `B = 1000`).
+Tested on **3,225 SFW anime illustrations** by **1,094 artists** not used for calibration.
 
 ![Benchmark Results: WD14 SwinV2 v3, v2_balanced6 and v2_full13](https://huggingface.co/kefallrain/booru-consensus-bundles/resolve/main/card/benchmark-proof.wide.png)
 
-| Configuration | Models | Bundle Size | Union Vocab | Union F1 | Core F1 (8,106) | Union mAP | Core mAP | Union Char F1 | Core Char F1 | Rating Macro F1 | Rating Brier ↓ | Rating ECE ↓ | SCR % ↓ |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| WD14 SwinV2 v3 (baseline) | 1 | n/a | 114,447 | 0.6413 | 0.6549 | 0.3201 | 0.4588 | 0.5145 | 0.8767 | 0.8090 | 0.2632 | 0.0326 | 34.88% |
-| **`v2_balanced6`** (recommended) | 6 | 31 MB | 104,735 | **0.7365** (`+9.48 pp`†) | **0.7424** (`+8.75 pp`) | **0.6929** | **0.6729** | **0.9592** | **0.9621** | **0.9344** | **0.0810** | **0.0060** | **4.68%** |
-| **`v2_full13`** (max accuracy) | 13 | 36 MB | 114,447 | **0.7368** (`+9.55 pp`) | **0.7431** (`+8.82 pp`) | **0.6958** | **0.6816** | **0.9603** | **0.9635** | **0.9377** | **0.0815** | **0.0121** | **4.59%** |
+| Configuration | Models | Core F1 | Core Char F1 | Rating Macro F1 | Contradictions ↓ |
+|---|---:|---:|---:|---:|---:|
+| WD14 SwinV2 v3 (baseline) | 1 | 0.6549 | 0.8767 | 0.8090 | 34.88% |
+| **`v2_balanced6`** (recommended) | 6 | **0.7424** | **0.9621** | **0.9344** | **4.68%** |
+| **`v2_full13`** (max accuracy) | 13 | **0.7431** | **0.9635** | **0.9377** | **4.59%** |
 
-Notes on metrics:
-- **Core** evaluates on the shared 8,106-tag Danbooru core vocabulary common across models; **Union** evaluates on each bundle's full aligned tag space. †On the matched 104,735-tag union space of `v2_balanced6`, WD14 SwinV2 v3 scores `0.6417` Union F1 (`+9.48 pp` delta; `+9.52 pp` vs the 114,447-tag baseline row), `0.3265` Union mAP, and `0.5162` Union Char F1.
-- **SCR %** (Self-Contradiction Rate) measures ontology violations such as predicting mutually exclusive hair/eye counts or missing implied parent tags.
+- **Core F1** covers the 8,106 tags that all the models share. **Core Char F1** covers the character tags among them.
+- **Contradictions** is the share of images whose tags break Danbooru's tag rules, for example two tags that exclude each other or a missing parent tag.
 
-### Operating Profiles (`dev`: 1,200 images, 494 unseen artists)
+### Decision Profiles (measured on a separate set of 1,200 images)
 
-Every bundle ships with three pre-calibrated decision profiles tuned for distinct downstream workflows:
+Each bundle has decision profiles for different uses:
 
-![Calibration Bundles and Operating Profiles](https://huggingface.co/kefallrain/booru-consensus-bundles/resolve/main/card/bundles-profiles.wide.png)
+![Calibration bundles and decision profiles](https://huggingface.co/kefallrain/booru-consensus-bundles/resolve/main/card/bundles-profiles.wide.png)
 
-| Bundle | Profile | Union F1 | Precision | Recall | Character F1 | Typical Use |
+| Bundle | Profile | F1 (all tags) | Precision | Recall | Character F1 | Typical Use |
 |---|---|---:|---:|---:|---:|---|
 | `v2_balanced6` | `balanced_f1` | 0.7292 | 72.24% | 73.61% | 0.9465 | General-purpose dataset tagging |
 | `v2_balanced6` | `high_precision_lora` | 0.7041 | **80.81%** | 62.38% | 0.9333 | LoRA training captions (low false-positive noise) |
@@ -39,17 +38,19 @@ Every bundle ships with three pre-calibrated decision profiles tuned for distinc
 | `v2_fast4` | `balanced_f1` | 0.6938 | 68.53% | 70.26% | 0.9398 | Fast 4-model option (no 1008px backbone) |
 | `v2_fast4` | `high_precision_lora` | 0.6496 | **80.37%** | 54.51% | 0.9317 | Fast CPU / low-VRAM LoRA filtering |
 
+F1 here covers every tag in the bundle, so it is not comparable with Core F1 above.
+
 ## How It Works
 
-1. **Lossless Pre-Sigmoid ONNX Surgery**: Sigmoid-output models (such as WD14 and PixAI v1.0) saturate near `0` and `1`, discarding confidence separation. At load time, `booru-consensus` inspects the ONNX graph and exposes the pre-sigmoid logit tensor without modifying the cached upstream file.
-2. **Calibrated Multi-Model Fusion + Consensus Network**: Per-model logit calibrations are combined with `CrossModelConsensusNet`, a compact residual network over aligned model logits, cross-model agreement statistics, and tag metadata.
-3. **Self-Contained Ontology Bundles**: Each calibration bundle packages its fitted calibration weights, consensus network, threshold profiles, and Danbooru 2026 implication/exclusion graph (`ontology.npz`) under a SHA-256 manifest verified at load time.
-4. **Partial-Observation Bayesian Rating Calibration**: Public bundles are calibrated strictly on SFW (`general` + `sensitive`) images. The rating stacker models observed classes conditionally and backs off cleanly on unobserved classes (`questionable`, `explicit`) instead of collapsing them into `sensitive`, preserving full 4-class rating accuracy.
-5. **Deterministic Hardware Defaults**: Supports ONNX Runtime `cuda`, `cpu`, and opt-in `coreml`. On macOS, `provider="auto"` defaults to CPU for numerical parity and memory stability; `pixai_v10_fp16` automatically caps CPU microbatch size to 1.
+1. **Raw scores.** Some taggers only output probabilities, which bunch up near 0 and 1, so the tool reads the scores one step earlier. Your downloaded models are not modified.
+2. **Merging.** Each tagger's scores are calibrated, then a small network combines them, using how much the taggers agree on each tag.
+3. **Bundles.** A bundle holds the calibration weights, the network, the decision profiles and the Danbooru tag rules. Checksums are verified when it loads.
+4. **Ratings.** Ratings are calibrated on `general` and `sensitive` images. `questionable` and `explicit` use the upstream models' scores without calibration.
+5. **Hardware.** ONNX Runtime `cuda`, `cpu` and `coreml` are supported. On macOS, `--provider auto` uses the CPU; pass `--provider coreml` to use Core ML.
 
 ## Calibration Bundles
 
-Pre-fitted pure-SFW bundles (calibration weights and ontology graphs only; no upstream model weights or images) are hosted on Hugging Face at `kefallrain/booru-consensus-bundles`:
+Bundles (calibration weights and tag rules, no model weights) are on Hugging Face at [`kefallrain/booru-consensus-bundles`](https://huggingface.co/kefallrain/booru-consensus-bundles):
 
 | Bundle | Models | Size | Vocab | Included Models |
 |---|---:|---:|---:|---|
@@ -59,7 +60,7 @@ Pre-fitted pure-SFW bundles (calibration weights and ontology graphs only; no up
 
 ## Installation
 
-Requires Python 3.11+.
+Requires Python 3.11+. From a clone of this repository:
 
 ```bash
 pip install -e ".[runtime]"
@@ -84,7 +85,18 @@ hf download kefallrain/booru-consensus-bundles \
 
 ### 2. Cache Upstream ONNX Models
 
-`booru-consensus` reads standard Hugging Face Hub cache directories (`~/.cache/huggingface/hub`, or pass `--cache-root PATH`). Download the upstream models listed in your chosen bundle from Hugging Face, then verify local availability:
+A bundle needs every model it lists. Download them into the standard Hugging Face cache (`~/.cache/huggingface/hub`; for another location, pass `--cache-root PATH`). `animetimm/eva02_large_patch14_448.dbv4-full` asks you to accept its conditions first: open its [Hugging Face page](https://huggingface.co/animetimm/eva02_large_patch14_448.dbv4-full), accept them, and run `hf auth login`. For `v2_balanced6`:
+
+```bash
+hf download SmilingWolf/wd-swinv2-tagger-v3 model.onnx selected_tags.csv
+hf download Misaka41Z/wd-eva02-tagger-2026-canary-onnx model.onnx selected_tags.csv
+hf download KaraKaraWitch/haruka-tagger haruka-tagger.onnx haruka-tagger_metadata.json
+hf download Mexes/pixai-tagger-v1.0-onnx-fp32-fp16-int8 model_fp16.onnx selected_tags.csv
+hf download animetimm/eva02_large_patch14_448.dbv4-full model.onnx selected_tags.csv preprocess.json config.json
+hf download realphongha/danbooru-tag-query --include "models/DanbooruTagQuery_l16_448x448/*"
+```
+
+For the other bundles, the repositories are in the [table below](#upstream-models-and-licenses) and the file names are in [`runtime.py`](src/anime_tagger/runtime.py). Then check that each model shows `"cached": true`:
 
 ```bash
 python -m anime_tagger models

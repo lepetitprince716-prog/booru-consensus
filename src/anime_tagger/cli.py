@@ -26,7 +26,7 @@ def _names(value):
 def _parser():
     parser = argparse.ArgumentParser(
         prog="python -m anime_tagger", description=__doc__,
-        epilog="Example: python -m anime_tagger tag --preset balanced --bundle PATH --provider cpu image.png")
+        epilog="Example: python -m anime_tagger tag --bundle ./bundles/v2_balanced6 image.png")
     inventory = parser.add_mutually_exclusive_group()
     inventory.add_argument("--list-models", dest="inventory", action="store_const", const="models",
                            help="list registered graphs and local availability")
@@ -46,7 +46,7 @@ def _parser():
         command.add_argument("--provider", choices=("auto", "cpu", "cuda", "coreml"), default="auto")
     bench.set_defaults(models=("haruka_tagger",))
     tag.add_argument("--preset", choices=tuple(PRESETS), help="model, TTA and refinement policy")
-    tag.add_argument("--bundle", type=Path, help="frozen v1 or v2 directory, in fitted model order")
+    tag.add_argument("--bundle", type=Path, help="calibration bundle directory")
     tag.add_argument("--batch-size", type=int, default=4, help="images per batch, before TTA")
     tag.add_argument("--threads", type=int)
     tag.add_argument("--profile", choices=CAPTION_PROFILES, default="danbooru_closed")
@@ -61,13 +61,13 @@ def _parser():
     tag.add_argument("--spatial-mode", choices=("carbon", "null", "off"), default="carbon")
     tag.add_argument("--debias-asl", action="store_true", help="Haruka/Camie ASL (0,2,0)")
     tag.add_argument("--ontology", type=Path, help="Danbooru ontology NPZ")
-    tag.add_argument("--artifacts", type=Path, help="v1 fitted tournament directory")
+    tag.add_argument("--artifacts", type=Path, help=argparse.SUPPRESS)
     tag.add_argument("--decision-profile", choices=tuple(PROFILES))
     tag.add_argument("--calibration", action="append", default=[], metavar="MODEL=PATH")
     tag.add_argument("--thresholds", type=Path)
-    tag.add_argument("--residual", action="store_true", help="apply the fitted bundle's residual head")
+    tag.add_argument("--residual", action="store_true", help="apply the bundle's residual head")
     tag.add_argument("--no-context", dest="use_context", action="store_false",
-                     help="bypass the fitted bundle's context graph")
+                     help="bypass the bundle's context graph")
     tag.add_argument("--extra-embeddings", type=Path, help="NPY [images,features], e.g. DINO+SigLIP")
     tag.add_argument("--compact", action="store_true", help="omit dense per-view and ensemble arrays")
     bench.add_argument("--threads", type=int, nargs="+", default=[None])
